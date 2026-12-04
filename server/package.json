@@ -1,0 +1,17 @@
+{
+  "name": "project-echo-frequency-service",
+  "version": "1.0.0",
+  "description": "Service de fréquence de la radio Project Echo : reçoit l'état envoyé par l'ESP32 et l'affiche sur une page web.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

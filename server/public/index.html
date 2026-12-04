@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project Echo — Fréquence</title>
+  <style>
+    :root {
+      --bg: #12140f;
+      --panel: #1c1f17;
+      --edge: #33382a;
+      --ink: #d9d4bf;
+      --muted: #8a8670;
+      --amber: #ffb347;
+      --amber-dim: #6b4a1c;
+      --green: #8fd16a;
+      --red: #e0664f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: var(--bg); color: var(--ink);
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      padding: 16px;
+    }
+    .radio {
+      width: min(720px, 100%);
+      background: var(--panel); border: 2px solid var(--edge); border-radius: 14px;
+      padding: 28px; box-shadow: inset 0 0 40px rgba(0,0,0,.5);
+    }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    h1 { font-size: 14px; letter-spacing: .3em; text-transform: uppercase; margin: 0; color: var(--muted); }
+    .status { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+    .online .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .display {
+      margin: 24px 0 12px; padding: 22px 16px; text-align: center;
+      background: #0b0c08; border: 1px solid var(--edge); border-radius: 8px;
+    }
+    .freq {
+      font-size: clamp(48px, 13vw, 96px); font-weight: 700; color: var(--amber);
+      text-shadow: 0 0 18px rgba(255,179,71,.45); font-variant-numeric: tabular-nums;
+    }
+    .freq small { font-size: .35em; color: var(--amber-dim); margin-left: .2em; text-shadow: none; }
+    .offline .freq { color: var(--amber-dim); text-shadow: none; }
+    .dial { position: relative; height: 34px; margin-top: 14px; }
+    .scale { position: absolute; inset: 14px 0 auto; height: 6px; border-radius: 3px;
+      background: repeating-linear-gradient(90deg, var(--edge) 0 2px, transparent 2px 10%); border: 1px solid var(--edge); }
+    .needle { position: absolute; top: 0; width: 3px; height: 34px; background: var(--amber);
+      box-shadow: 0 0 10px var(--amber); transform: translateX(-50%); transition: left .4s ease; }
+    .target { position: absolute; top: 4px; width: 0; height: 0; transform: translateX(-50%);
+      border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid var(--green); display: none; }
+    .gm .target { display: block; }
+    .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+    .locks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+    .lock { border: 1px solid var(--edge); border-radius: 8px; padding: 12px; text-align: center; }
+    .lock .name { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+    .lock .val { font-size: 20px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+    .lock .state { font-size: 12px; color: var(--muted); }
+    .lock.on-target .state { color: var(--amber); }
+    .lock.locked { border-color: var(--green); }
+    .lock.locked .state { color: var(--green); }
+    .answer { display: none; font-size: 12px; color: var(--green); margin-top: 4px; }
+    .gm .answer { display: block; }
+    .solved {
+      display: none; margin-top: 18px; padding: 14px; text-align: center; border-radius: 8px;
+      background: rgba(143,209,106,.12); border: 1px solid var(--green); color: var(--green);
+      letter-spacing: .2em; text-transform: uppercase;
+    }
+    .is-solved .solved { display: block; }
+    footer { margin-top: 16px; font-size: 12px; color: var(--muted); text-align: right; }
+    @media (max-width: 480px) { .radio { padding: 18px; } .lock .val { font-size: 16px; } }
+  </style>
+</head>
+<body>
+  <main class="radio offline" id="radio">
+    <header>
+      <h1>Project Echo</h1>
+      <div class="status"><span class="dot"></span><span id="status">En attente de la radio…</span></div>
+    </header>
+
+    <section class="display">
+      <div class="freq"><span id="freq">----.-</span><small>Hz</small></div>
+      <div class="dial">
+        <div class="scale"></div>
+        <div class="target" id="target-mark"></div>
+        <div class="needle" id="needle" style="left:50%"></div>
+      </div>
+      <div class="ends"><span id="fmin">2800</span><span id="fmax">3800</span></div>
+    </section>
+
+    <section class="locks">
+      <div class="lock" id="lock-frequency">
+        <div class="name">Fréquence</div><div class="val" id="v-frequency">—</div>
+        <div class="state">—</div><div class="answer" id="a-frequency"></div>
+      </div>
+      <div class="lock" id="lock-tone">
+        <div class="name">Tonalité</div><div class="val" id="v-tone">—</div>
+        <div class="state">—</div><div class="answer" id="a-tone"></div>
+      </div>
+      <div class="lock" id="lock-speed">
+        <div class="name">Vitesse</div><div class="val" id="v-speed">—</div>
+        <div class="state">—</div><div class="answer" id="a-speed"></div>
+      </div>
+    </section>
+
+    <div class="solved">Transmission décodée</div>
+    <footer id="footer"></footer>
+  </main>
+
+  <script>
+    const gm = new URLSearchParams(location.search).has('gm');
+    const radioEl = document.getElementById('radio');
+    if (gm) radioEl.classList.add('gm');
+
+    const $ = (id) => document.getElementById(id);
+    const pct = (v, min, max) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100));
+
+    function setLock(key, value, answer, locked, onTarget) {
+      const el = $('lock-' + key);
+      el.classList.toggle('locked', locked);
+      el.classList.toggle('on-target', !locked && onTarget);
+      $('v-' + key).textContent = value;
+      el.querySelector('.state').textContent = locked ? 'Verrouillé' : onTarget ? 'Presque…' : 'Brouillé';
+      $('a-' + key).textContent = 'Réponse : ' + answer;
+    }
+
+    function render(data) {
+      const r = data.radio;
+      radioEl.classList.toggle('offline', !data.online);
+      radioEl.classList.toggle('online', data.online);
+      $('status').textContent = data.online ? 'Radio connectée'
+        : r ? 'Radio hors ligne' : 'En attente de la radio…';
+      if (!r) return;
+
+      $('freq').textContent = r.frequency_hz.toFixed(1);
+      $('fmin').textContent = r.frequency_min_hz;
+      $('fmax').textContent = r.frequency_max_hz;
+      $('needle').style.left = pct(r.frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
+      $('target-mark').style.left = pct(r.target_frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
+
+      setLock('frequency', r.frequency_hz.toFixed(1) + ' Hz', r.target_frequency_hz.toFixed(1) + ' Hz',
+              r.locked.frequency, r.on_target.frequency);
+      setLock('tone', (r.tone_db > 0 ? '+' : '') + r.tone_db.toFixed(1) + ' dB', r.target_tone_db.toFixed(1) + ' dB',
+              r.locked.tone, r.on_target.tone);
+      setLock('speed', r.speed.toFixed(2) + '×', r.target_speed.toFixed(2) + '×',
+              r.locked.speed, r.on_target.speed);
+      radioEl.classList.toggle('is-solved', r.solved);
+      $('footer').textContent = data.online ? '' : `Dernier signal il y a ${Math.round(data.last_seen_ms_ago / 1000)} s`;
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch('/api/frequency', { cache: 'no-store' });
+        render(await res.json());
+      } catch {
+        radioEl.classList.add('offline');
+        $('status').textContent = 'Service injoignable';
+      }
+      setTimeout(poll, 500);
+    }
+    poll();
+  </script>
+</body>
+</html>
