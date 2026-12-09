@@ -6,3 +6,7 @@ main/secrets.h
 
 # Service de fréquence
 server/node_modules/
+
+# Serveur : jetons
+server/.env
+sdkconfig.old
