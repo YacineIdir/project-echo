@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Project Echo — Fréquence</title>
+  <title>Project Echo — Radio</title>
   <style>
     :root {
       --bg: #12140f;
@@ -50,7 +50,7 @@
       box-shadow: 0 0 10px var(--amber); transform: translateX(-50%); transition: left .4s ease; }
     .target { position: absolute; top: 4px; width: 0; height: 0; transform: translateX(-50%);
       border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid var(--green); display: none; }
-    .gm .target { display: block; }
+    .has-answers .target { display: block; }
     .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
     .locks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
     .lock { border: 1px solid var(--edge); border-radius: 8px; padding: 12px; text-align: center; }
@@ -61,7 +61,7 @@
     .lock.locked { border-color: var(--green); }
     .lock.locked .state { color: var(--green); }
     .answer { display: none; font-size: 12px; color: var(--green); margin-top: 4px; }
-    .gm .answer { display: block; }
+    .has-answers .answer { display: block; }
     .solved {
       display: none; margin-top: 18px; padding: 14px; text-align: center; border-radius: 8px;
       background: rgba(143,209,106,.12); border: 1px solid var(--green); color: var(--green);
@@ -69,14 +69,41 @@
     }
     .is-solved .solved { display: block; }
     footer { margin-top: 16px; font-size: 12px; color: var(--muted); text-align: right; }
-    @media (max-width: 480px) { .radio { padding: 18px; } .lock .val { font-size: 16px; } }
+    .paused-tag { display: none; margin-left: 8px; color: var(--amber); }
+    .is-paused .paused-tag { display: inline; }
+
+    /* --- Pupitre du maître du jeu (?gm=1) --- */
+    .console { display: none; margin-top: 22px; padding-top: 18px; border-top: 1px dashed var(--edge); }
+    .gm .console { display: block; }
+    .console h2 { font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; font-weight: normal; }
+    .buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    button {
+      font: inherit; font-size: 13px; color: var(--ink); background: #0b0c08; cursor: pointer;
+      border: 1px solid var(--edge); border-radius: 6px; padding: 10px 8px;
+    }
+    button:hover:not(:disabled) { border-color: var(--amber); color: var(--amber); }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+    button.danger:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+    .volume { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; }
+    .volume input[type=range] { flex: 1; accent-color: var(--amber); }
+    .volume output { width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+    .ack { margin-top: 12px; min-height: 1.4em; font-size: 13px; color: var(--muted); }
+    .ack.ok { color: var(--green); }
+    .ack.err { color: var(--red); }
+    .ack.wait { color: var(--amber); }
+    .journal { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12px; color: var(--muted); max-height: 9em; overflow: auto; }
+    .journal .ok { color: var(--green); }
+    .journal .err { color: var(--red); }
+    .token { margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .token button { padding: 2px 8px; font-size: 12px; }
+    @media (max-width: 480px) { .radio { padding: 18px; } .lock .val { font-size: 16px; } .buttons { grid-template-columns: repeat(2, 1fr); } }
   </style>
 </head>
 <body>
   <main class="radio offline" id="radio">
     <header>
       <h1>Project Echo</h1>
-      <div class="status"><span class="dot"></span><span id="status">En attente de la radio…</span></div>
+      <div class="status"><span class="dot"></span><span id="status">En attente de la radio…</span><span class="paused-tag">⏸ son coupé</span></div>
     </header>
 
     <section class="display">
@@ -105,6 +132,26 @@
     </section>
 
     <div class="solved">Transmission décodée</div>
+
+    <section class="console" aria-label="Commandes du maître du jeu">
+      <h2>Commandes</h2>
+      <div class="buttons">
+        <button data-cmd="new_game" class="danger" title="Nouvelles cibles aléatoires, verrous remis à zéro">Nouvelle partie</button>
+        <button data-cmd="hint" title="Déverrouille le prochain réglage pas encore trouvé">Indice</button>
+        <button data-cmd="force_solve" class="danger" title="Passe le message en clair">Forcer la solution</button>
+        <button data-cmd="pause">Couper le son</button>
+        <button data-cmd="resume">Reprendre le son</button>
+        <button data-cmd="set_volume" id="send-volume">Appliquer le volume</button>
+      </div>
+      <label class="volume">Volume
+        <input type="range" id="volume" min="0" max="30" step="1" value="30">
+        <output id="volume-out">30</output>
+      </label>
+      <div class="ack" id="ack" role="status">—</div>
+      <ul class="journal" id="journal"></ul>
+      <div class="token">Jeton du maître du jeu : <span id="token-state">non saisi</span> <button id="token-btn" type="button">changer</button></div>
+    </section>
+
     <footer id="footer"></footer>
   </main>
 
@@ -115,6 +162,22 @@
 
     const $ = (id) => document.getElementById(id);
     const pct = (v, min, max) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100));
+    const ACK_TIMEOUT_MS = 3000;
+    const LABELS = {
+      new_game: 'Nouvelle partie', hint: 'Indice', force_solve: 'Forcer la solution',
+      set_volume: 'Volume', pause: 'Couper le son', resume: 'Reprendre le son',
+    };
+    const ERRORS = {
+      already_solved: 'déjà résolu', bad_value: 'valeur refusée', unknown_command: 'commande inconnue',
+      busy: 'radio occupée, réessayer', player_error: 'le lecteur MP3 n’a pas répondu',
+      no_response: 'pas de réponse',
+    };
+
+    // --- Affichage de l'état ---
+    let online = false;
+    let radio = null;
+    let lastStateAt = null;
+    let serviceUp = false;
 
     function setLock(key, value, answer, locked, onTarget) {
       const el = $('lock-' + key);
@@ -125,41 +188,176 @@
       $('a-' + key).textContent = 'Réponse : ' + answer;
     }
 
-    function render(data) {
-      const r = data.radio;
-      radioEl.classList.toggle('offline', !data.online);
-      radioEl.classList.toggle('online', data.online);
-      $('status').textContent = data.online ? 'Radio connectée'
-        : r ? 'Radio hors ligne' : 'En attente de la radio…';
-      if (!r) return;
+    function renderStatus() {
+      radioEl.classList.toggle('offline', !online);
+      radioEl.classList.toggle('online', online);
+      $('status').textContent = !serviceUp ? 'Service injoignable'
+        : online ? 'Radio en ligne' : radio ? 'Radio hors ligne' : 'En attente de la radio…';
+      $('footer').textContent = !online && lastStateAt
+        ? `Dernier signal il y a ${Math.round((Date.now() - lastStateAt) / 1000)} s` : '';
+      for (const b of document.querySelectorAll('[data-cmd]')) b.disabled = !online;
+    }
 
+    function renderRadio() {
+      const r = radio;
+      if (!r) return;
       $('freq').textContent = r.frequency_hz.toFixed(1);
       $('fmin').textContent = r.frequency_min_hz;
       $('fmax').textContent = r.frequency_max_hz;
       $('needle').style.left = pct(r.frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
-      $('target-mark').style.left = pct(r.target_frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
-
-      setLock('frequency', r.frequency_hz.toFixed(1) + ' Hz', r.target_frequency_hz.toFixed(1) + ' Hz',
+      // Les réponses (target_*) ne sont envoyées qu'au maître du jeu authentifié.
+      const hasAnswers = typeof r.target_frequency_hz === 'number';
+      radioEl.classList.toggle('has-answers', hasAnswers);
+      const ans = (v, fmt) => (hasAnswers ? fmt(v) : '—');
+      if (hasAnswers) $('target-mark').style.left = pct(r.target_frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
+      setLock('frequency', r.frequency_hz.toFixed(1) + ' Hz', ans(r.target_frequency_hz, (v) => v.toFixed(1) + ' Hz'),
               r.locked.frequency, r.on_target.frequency);
-      setLock('tone', (r.tone_db > 0 ? '+' : '') + r.tone_db.toFixed(1) + ' dB', r.target_tone_db.toFixed(1) + ' dB',
+      setLock('tone', (r.tone_db > 0 ? '+' : '') + r.tone_db.toFixed(1) + ' dB', ans(r.target_tone_db, (v) => v.toFixed(1) + ' dB'),
               r.locked.tone, r.on_target.tone);
-      setLock('speed', r.speed.toFixed(2) + '×', r.target_speed.toFixed(2) + '×',
+      setLock('speed', r.speed.toFixed(2) + '×', ans(r.target_speed, (v) => v.toFixed(2) + '×'),
               r.locked.speed, r.on_target.speed);
       radioEl.classList.toggle('is-solved', r.solved);
-      $('footer').textContent = data.online ? '' : `Dernier signal il y a ${Math.round(data.last_seen_ms_ago / 1000)} s`;
+      radioEl.classList.toggle('is-paused', r.paused);
+      if (document.activeElement !== $('volume') && !volumeTouched) {
+        $('volume').value = r.volume;
+        $('volume-out').textContent = r.volume;
+      }
     }
 
-    async function poll() {
-      try {
-        const res = await fetch('/api/frequency', { cache: 'no-store' });
-        render(await res.json());
-      } catch {
-        radioEl.classList.add('offline');
-        $('status').textContent = 'Service injoignable';
+    // --- Flux en direct (WebSocket /ws), reconnexion automatique ---
+    let sock = null;
+    // Vue maître du jeu : on s'authentifie sur le flux pour recevoir les réponses et les acks.
+    function authenticate() {
+      const token = getToken();
+      if (gm && token && sock && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'auth', token }));
       }
-      setTimeout(poll, 500);
     }
-    poll();
+    function connect() {
+      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+      sock = ws;
+      ws.onopen = () => { serviceUp = true; renderStatus(); authenticate(); };
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(ev.data);
+        if (m.type === 'auth') {
+          if (!m.ok) {
+            localStorage.removeItem(TOKEN_KEY);
+            showToken();
+            setAck('err', '✖ Jeton du maître du jeu invalide');
+          }
+        } else if (m.type === 'snapshot') {
+          online = m.online;
+          radio = m.radio;
+          if (m.last_seen_ms_ago !== null) lastStateAt = Date.now() - m.last_seen_ms_ago;
+          renderRadio();
+        } else if (m.type === 'device') {
+          online = m.online;
+        } else if (m.type === 'state') {
+          radio = m.radio;
+          lastStateAt = Date.now();
+          renderRadio();
+        } else if (m.type === 'ack') {
+          journal(m);
+        }
+        renderStatus();
+      };
+      ws.onclose = () => {
+        serviceUp = false;
+        online = false;
+        renderStatus();
+        setTimeout(connect, 2000);
+      };
+    }
+    connect();
+    setInterval(renderStatus, 1000); // pour le "dernier signal il y a ..."
+
+    // --- Commandes (maître du jeu) ---
+    const TOKEN_KEY = 'project-echo-gm-token';
+    const getToken = () => localStorage.getItem(TOKEN_KEY) ?? '';
+    function showToken() { $('token-state').textContent = getToken() ? 'enregistré dans ce navigateur' : 'non saisi'; }
+    function askToken() {
+      const t = prompt('Jeton du maître du jeu (ADMIN_TOKEN dans server/.env) :', '');
+      if (t !== null) {
+        localStorage.setItem(TOKEN_KEY, t.trim());
+        // Nouveau jeton : on repart d'une connexion neuve pour s'authentifier avec.
+        if (sock) sock.close();
+      }
+      showToken();
+      return getToken();
+    }
+    $('token-btn').onclick = askToken;
+    showToken();
+
+    let volumeTouched = false;
+    $('volume').oninput = () => { volumeTouched = true; $('volume-out').textContent = $('volume').value; };
+
+    function setAck(cls, text) {
+      const el = $('ack');
+      el.className = 'ack ' + cls;
+      el.textContent = text;
+    }
+
+    // Les acks arrivent aussi par le flux en direct : un deuxième onglet du maître du jeu les voit.
+    const seen = new Set();
+    function journal(ack) {
+      if (seen.has(ack.id)) return;
+      seen.add(ack.id);
+      const li = document.createElement('li');
+      li.className = ack.ok ? 'ok' : 'err';
+      const time = new Date().toLocaleTimeString('fr-FR');
+      li.textContent = `${time}  #${ack.id} ${LABELS[ack.name] ?? ack.name} : ${ack.ok ? 'confirmé' : ERRORS[ack.error] ?? ack.error}`;
+      $('journal').prepend(li);
+    }
+
+    async function send(name) {
+      let token = getToken() || askToken();
+      if (!token) return;
+      const body = { name };
+      if (name === 'set_volume') body.value = Number($('volume').value);
+      setAck('wait', `${LABELS[name]} : envoyé, en attente de la radio…`);
+
+      // Le serveur répond "pas de réponse" (504) après 3 s ; ce délai-ci couvre un serveur muet.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ACK_TIMEOUT_MS + 1000);
+      try {
+        const res = await fetch('/api/command', {
+          method: 'POST', signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 200) {
+          journal(data);
+          if (data.ok) {
+            setAck('ok', `✔ ${LABELS[name]} : confirmé par la radio (#${data.id})`);
+            if (name === 'set_volume') volumeTouched = false;
+          } else {
+            setAck('err', `✖ ${LABELS[name]} : refusé par la radio (${ERRORS[data.error] ?? data.error})`);
+          }
+        } else if (res.status === 504) {
+          setAck('err', `✖ ${LABELS[name]} : pas de réponse de la radio après 3 s`);
+        } else if (res.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          showToken();
+          setAck('err', '✖ Jeton du maître du jeu invalide');
+        } else {
+          setAck('err', `✖ ${LABELS[name]} : ${data.error ?? 'erreur ' + res.status}`);
+        }
+      } catch {
+        setAck('err', `✖ ${LABELS[name]} : pas de réponse`);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    for (const b of document.querySelectorAll('[data-cmd]')) {
+      b.onclick = () => {
+        const name = b.dataset.cmd;
+        if ((name === 'new_game' || name === 'force_solve') && !confirm(`${LABELS[name]} ?`)) return;
+        send(name);
+      };
+    }
+    renderStatus();
   </script>
 </body>
 </html>

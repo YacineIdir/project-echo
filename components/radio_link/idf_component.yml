@@ -1,0 +1,3 @@
+dependencies:
+  espressif/esp_websocket_client: "^1.8.0" # 1.8 : task_core_id (tâche épinglée sur le cœur 0)
+  espressif/cjson: "^1.7.19"

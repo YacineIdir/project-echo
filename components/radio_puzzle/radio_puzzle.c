@@ -64,6 +64,30 @@ static float random_float_excluding_zone(float min, float max, float centre, flo
     return (pick < span_lo) ? (lo_lo + pick) : (hi_lo + (pick - span_lo));
 }
 
+// Tire les 3 cibles loin des positions données (en unités : Hz, dB, x). Ne logge rien : appelée
+// aussi depuis la tâche audio (nouvelle partie), où un log série ferait un trou dans le son.
+static void pick_targets_around(puzzle_t *p, float carrier_hz, float tonalite_db, float playback_rate)
+{
+    p->target.carrier_hz = random_float_excluding_zone(
+        CARRIER_MIN_HZ + F_CLE_MARGIN_HZ, CARRIER_MAX_HZ - F_CLE_MARGIN_HZ,
+        carrier_hz, F_CLE_DEADZONE_HZ);
+    p->target.tonalite_db = random_float_excluding_zone(
+        TONALITE_DB_MIN + TONALITE_DB_MARGIN, TONALITE_DB_MAX - TONALITE_DB_MARGIN,
+        tonalite_db, TONALITE_DB_DEADZONE);
+    p->target.playback_rate = random_float_excluding_zone(
+        PLAYBACK_RATE_MIN + PLAYBACK_RATE_MARGIN, PLAYBACK_RATE_MAX - PLAYBACK_RATE_MARGIN,
+        playback_rate, PLAYBACK_RATE_DEADZONE);
+}
+
+void puzzle_log_answers(const puzzle_values_t *target)
+{
+    ESP_LOGI(TAG, "=== REPONSES (a ne pas montrer au joueur) ===");
+    ESP_LOGI(TAG, "  potentiometre (porteuse) : %.1f Hz", target->carrier_hz);
+    ESP_LOGI(TAG, "  joystick X (tonalite)    : %.1f dB", target->tonalite_db);
+    ESP_LOGI(TAG, "  joystick Y (vitesse)     : %.3f x", target->playback_rate);
+    ESP_LOGI(TAG, "==============================================");
+}
+
 void puzzle_pick_targets(puzzle_t *p, float rest_pot_raw, float rest_joy_x_raw, float rest_joy_y_raw)
 {
     float repos_carrier_hz = map_carrier(rest_pot_raw / RAW_MAX);
@@ -72,21 +96,8 @@ void puzzle_pick_targets(puzzle_t *p, float rest_pot_raw, float rest_joy_x_raw, 
     ESP_LOGI(TAG, "Repos mesure: potentiometre -> %.1fHz   joystick X -> %.1fdB   joystick Y -> %.3fx",
              repos_carrier_hz, repos_tonalite_db, repos_playback_rate);
 
-    p->target.carrier_hz = random_float_excluding_zone(
-        CARRIER_MIN_HZ + F_CLE_MARGIN_HZ, CARRIER_MAX_HZ - F_CLE_MARGIN_HZ,
-        repos_carrier_hz, F_CLE_DEADZONE_HZ);
-    p->target.tonalite_db = random_float_excluding_zone(
-        TONALITE_DB_MIN + TONALITE_DB_MARGIN, TONALITE_DB_MAX - TONALITE_DB_MARGIN,
-        repos_tonalite_db, TONALITE_DB_DEADZONE);
-    p->target.playback_rate = random_float_excluding_zone(
-        PLAYBACK_RATE_MIN + PLAYBACK_RATE_MARGIN, PLAYBACK_RATE_MAX - PLAYBACK_RATE_MARGIN,
-        repos_playback_rate, PLAYBACK_RATE_DEADZONE);
-
-    ESP_LOGI(TAG, "=== REPONSES (a ne pas montrer au joueur) ===");
-    ESP_LOGI(TAG, "  potentiometre (porteuse) : %.1f Hz", p->target.carrier_hz);
-    ESP_LOGI(TAG, "  joystick X (tonalite)    : %.1f dB", p->target.tonalite_db);
-    ESP_LOGI(TAG, "  joystick Y (vitesse)     : %.3f x", p->target.playback_rate);
-    ESP_LOGI(TAG, "==============================================");
+    pick_targets_around(p, repos_carrier_hz, repos_tonalite_db, repos_playback_rate);
+    puzzle_log_answers(&p->target);
 }
 
 void puzzle_start(puzzle_t *p, int pot_raw, int joy_x_raw, int joy_y_raw)
@@ -123,6 +134,39 @@ void puzzle_update(puzzle_t *p, int pot_raw, int joy_x_raw, int joy_y_raw)
                &p->current.tonalite_db, &p->ok.tonalite, &p->tonalite_streak, &p->latched.tonalite);
     update_one((float)joy_y_raw, &p->joy_y_smooth, map_rate, p->target.playback_rate, PLAYBACK_RATE_TOLERANCE,
                &p->current.playback_rate, &p->ok.vitesse, &p->vitesse_streak, &p->latched.vitesse);
+}
+
+// --- Commandes du maître du jeu (appelées par la tâche audio, entre deux échantillons) ---
+
+void puzzle_new_game(puzzle_t *p)
+{
+    // Comme au boot, mais autour de la position ACTUELLE des contrôles : le joueur doit chercher.
+    pick_targets_around(p, p->current.carrier_hz, p->current.tonalite_db, p->current.playback_rate);
+    p->ok = (puzzle_flags_t){0};
+    p->latched = (puzzle_flags_t){0};
+    p->cle_streak = p->tonalite_streak = p->vitesse_streak = 0;
+}
+
+bool puzzle_hint(puzzle_t *p)
+{
+    // Même ordre que les LED guident le joueur : potentiomètre, puis joystick X, puis Y.
+    bool *const ordre[] = { &p->latched.cle, &p->latched.tonalite, &p->latched.vitesse };
+    for (size_t i = 0; i < sizeof(ordre) / sizeof(ordre[0]); i++) {
+        if (!*ordre[i]) {
+            *ordre[i] = true;
+            return true;
+        }
+    }
+    return false; // déjà résolu
+}
+
+bool puzzle_force_solve(puzzle_t *p)
+{
+    if (puzzle_solved(p)) {
+        return false;
+    }
+    p->latched = (puzzle_flags_t){ .cle = true, .tonalite = true, .vitesse = true };
+    return true;
 }
 
 // --- Instantané partagé entre les tâches ---

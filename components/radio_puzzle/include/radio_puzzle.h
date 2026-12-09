@@ -8,6 +8,7 @@
  *
  * Un réglage se "verrouille" quand le joueur reste dans la tolérance ~0,8 s, et reste verrouillé
  * pour le reste de la partie (comme une porte déverrouillée). Les 3 verrouillés = énigme résolue.
+ * Le maître du jeu peut aussi relancer une partie, donner un indice ou forcer la solution.
  *
  * Ce module ne touche pas au matériel : la tâche audio lui donne les valeurs brutes de l'ADC
  * (puzzle_update), et il publie un instantané (puzzle_publish) que les autres tâches (LED, réseau)
@@ -68,6 +69,24 @@ static inline bool puzzle_solved(const puzzle_t *p)
 {
     return p->latched.cle && p->latched.tonalite && p->latched.vitesse;
 }
+
+// --- Commandes du maître du jeu ---
+// Appelées UNIQUEMENT par la tâche audio (propriétaire de puzzle_t), entre deux échantillons :
+// rapides, sans log ni attente.
+
+// Nouvelle partie : nouvelles cibles, tirées loin de la position actuelle des contrôles, et verrous
+// remis à zéro. Les réponses peuvent ensuite être loggées sur le cœur 0 avec puzzle_log_answers.
+void puzzle_new_game(puzzle_t *p);
+
+// Indice : verrouille le prochain réglage pas encore trouvé (clé, puis tonalité, puis vitesse).
+// false si tout est déjà trouvé.
+bool puzzle_hint(puzzle_t *p);
+
+// Verrouille les 3 réglages : le message passe en clair. false si c'était déjà résolu.
+bool puzzle_force_solve(puzzle_t *p);
+
+// Affiche les réponses dans le log série (à ne PAS appeler depuis la tâche audio).
+void puzzle_log_answers(const puzzle_values_t *target);
 
 // Instantané partagé
 void puzzle_publish(const puzzle_t *p);

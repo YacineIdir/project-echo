@@ -10,8 +10,9 @@
  *   radio_puzzle  -> règles de l'énigme (cibles, verrous) + état partagé
  *   audio_engine  -> décodage audio en temps réel (cœur 1)
  *   led_feedback  -> LED de guidage
- *   freq_reporter -> Wi-Fi + envoi de la fréquence au service (server/)
- *   radio_player  -> DFPlayer en boucle
+ *   radio_commands-> boîte aux lettres des commandes du maître du jeu (réseau -> audio / lecteur)
+ *   radio_link    -> Wi-Fi + WebSocket avec le serveur (server/) : état, commandes, accusés
+ *   radio_player  -> DFPlayer en boucle (+ volume, pause)
  */
 #include "esp_log.h"
 
@@ -20,15 +21,27 @@
 #include "radio_puzzle.h"
 #include "audio_engine.h"
 #include "led_feedback.h"
-#include "freq_reporter.h"
+#include "radio_commands.h"
+#include "radio_link.h"
 #include "radio_player.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
-#else
-#define ECHO_WIFI_SSID          ""
-#define ECHO_WIFI_PASSWORD      ""
-#define ECHO_SERVER_URL         ""
+#endif
+// Valeurs par défaut si secrets.h est absent ou ancien : la radio marche alors hors ligne.
+#ifndef ECHO_WIFI_SSID
+#define ECHO_WIFI_SSID ""
+#endif
+#ifndef ECHO_WIFI_PASSWORD
+#define ECHO_WIFI_PASSWORD ""
+#endif
+#ifndef ECHO_SERVER_WS_URI
+#define ECHO_SERVER_WS_URI ""
+#endif
+#ifndef ECHO_DEVICE_TOKEN
+#define ECHO_DEVICE_TOKEN ""
+#endif
+#ifndef ECHO_REPORT_INTERVAL_MS
 #define ECHO_REPORT_INTERVAL_MS 500
 #endif
 
@@ -37,6 +50,9 @@ static const char *TAG = "[MAIN]";
 void app_main(void)
 {
     ESP_LOGI(TAG, "INIT DU MAIN");
+
+    // 0. Files des commandes du maître du jeu (avant la tâche audio et le réseau, qui s'en servent)
+    ESP_ERROR_CHECK(radio_commands_init());
 
     // 1. Entrées analogiques + mesure de la position de repos des contrôles
     const adc_input_config_t adc_cfg = {
@@ -73,15 +89,17 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(led_feedback_start(&led_cfg));
 
-    // 5. Envoi de la fréquence au service sur l'ordinateur (optionnel : le jeu marche sans)
-    const freq_reporter_config_t reporter_cfg = {
+    // 5. Lien avec le serveur : état -> serveur, commandes -> radio, accusés -> serveur
+    //    (optionnel : le jeu marche sans)
+    const radio_link_config_t link_cfg = {
         .wifi_ssid = ECHO_WIFI_SSID,
         .wifi_password = ECHO_WIFI_PASSWORD,
-        .server_url = ECHO_SERVER_URL,
+        .server_uri = ECHO_SERVER_WS_URI,
+        .device_token = ECHO_DEVICE_TOKEN,
         .interval_ms = ECHO_REPORT_INTERVAL_MS,
     };
-    if (freq_reporter_start(&reporter_cfg) != ESP_OK) {
-        ESP_LOGW(TAG, "Service de frequence desactive, la radio continue sans reseau");
+    if (radio_link_start(&link_cfg) != ESP_OK) {
+        ESP_LOGW(TAG, "Lien serveur desactive, la radio continue sans reseau");
     }
 
     // 6. Lecteur MP3 : ne retourne jamais
