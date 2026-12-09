@@ -4,10 +4,14 @@
  * radio_player_run() démarre la lecture puis surveille : si l'entrée audio reste silencieuse trop
  * longtemps (module qui a redémarré sur une chute d'alimentation, commande perdue...), on relance la
  * piste. Ne retourne jamais.
+ *
+ * Le maître du jeu peut aussi changer le volume, couper et reprendre le son : la boucle lit ces
+ * commandes dans la file de radio_commands. Pendant une pause, le filet de sécurité est suspendu.
  */
 #ifndef RADIO_PLAYER_H
 #define RADIO_PLAYER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -20,5 +24,9 @@ typedef struct {
 } radio_player_config_t;
 
 void radio_player_run(const radio_player_config_t *cfg);
+
+// État actuel, pour le tableau de bord (lisible depuis n'importe quelle tâche).
+uint8_t radio_player_volume(void);
+bool radio_player_paused(void);
 
 #endif // RADIO_PLAYER_H

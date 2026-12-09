@@ -8,6 +8,10 @@
  *
  * La boucle tourne seule sur le cœur 1, cadencée à AUDIO_FS_HZ en attente active. Tout ce qui est
  * lent (log série, LED, réseau) se fait sur le cœur 0, à partir de ce qu'elle publie.
+ *
+ * Les commandes du maître du jeu (nouvelle partie, indice, forcer) arrivent par la file de
+ * radio_commands : la boucle la lit sans attendre toutes les ~10 ms et les applique entre deux
+ * échantillons, puis rend le résultat pour l'accusé de réception.
  */
 #ifndef AUDIO_ENGINE_H
 #define AUDIO_ENGINE_H

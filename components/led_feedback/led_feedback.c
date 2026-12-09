@@ -30,7 +30,10 @@ static void guide_led_update(guide_led_t *g, bool latched, float error)
         return;
     }
     int new_interval_ms = LED_BLINK_FAST_MS + (int)(error * (LED_BLINK_SLOW_MS - LED_BLINK_FAST_MS));
-    if (g->interval_ms == 0 || abs(new_interval_ms - g->interval_ms) > 20) {
+    // Déverrouillé alors que la LED était fixe : nouvelle partie lancée par le maître du jeu.
+    bool restart = g->on_solid;
+    g->on_solid = false;
+    if (restart || g->interval_ms == 0 || abs(new_interval_ms - g->interval_ms) > 20) {
         g->interval_ms = new_interval_ms;
         led_start_blinking(&g->led, g->interval_ms);
     }

@@ -12,6 +12,7 @@
 #include "adc_input.h"
 #include "biquad.h"
 #include "carrier.h"
+#include "radio_commands.h"
 
 #define FS_HZ AUDIO_FS_HZ
 
@@ -110,6 +111,30 @@ static void log_task(void *arg)
                  st.input_peak, st.output_peak, (unsigned)st.clip_count, (unsigned)st.delay_count,
                  (unsigned)st.max_late_us, st.fs_out, st.fs_adc, (unsigned)st.underruns, (unsigned)st.overruns);
     }
+}
+
+// Applique une commande du maître du jeu à l'énigme. Appelé dans la boucle audio, au point de
+// contrôle (~10 ms) : ce ne sont que quelques affectations, sans log ni attente. L'instantané est
+// republié tout de suite pour que le réseau (cœur 0) envoie l'état à jour avec l'ack.
+static void apply_puzzle_command(puzzle_t *puzzle, const radio_cmd_t *cmd)
+{
+    radio_cmd_status_t status = RADIO_CMD_OK;
+    switch (cmd->type) {
+        case RADIO_CMD_NEW_GAME:
+            puzzle_new_game(puzzle);
+            break;
+        case RADIO_CMD_HINT:
+            status = puzzle_hint(puzzle) ? RADIO_CMD_OK : RADIO_CMD_ERR_ALREADY_SOLVED;
+            break;
+        case RADIO_CMD_FORCE_SOLVE:
+            status = puzzle_force_solve(puzzle) ? RADIO_CMD_OK : RADIO_CMD_ERR_ALREADY_SOLVED;
+            break;
+        default:
+            status = RADIO_CMD_ERR_UNKNOWN; // pas une commande de l'énigme
+            break;
+    }
+    puzzle_publish(puzzle);
+    radio_commands_done(cmd, status); // non bloquant
 }
 
 // Attend que les 3 contrôles aient une valeur, puis mesure le centre (niveau de repos) de l'entrée
@@ -224,6 +249,12 @@ static void audio_task(void *arg)
 
         // --- Contrôles (~10 ms) ---
         if (sample_counter % CTRL_EVERY_N_SAMPLES == 0) {
+            // Commande du maître du jeu en attente ? Lecture de la file SANS attendre (0 tick) :
+            // s'il n'y a rien, on repart aussitôt. Au plus une commande par point de contrôle.
+            radio_cmd_t cmd;
+            if (radio_commands_take_puzzle(&cmd)) {
+                apply_puzzle_command(puzzle, &cmd);
+            }
             puzzle_update(puzzle, adc_input_control_raw(ADC_IN_POT), adc_input_control_raw(ADC_IN_JOY_X),
                           adc_input_control_raw(ADC_IN_JOY_Y));
             biquad_set_shelf(&shelf_bas, true, SHELF_BAS_FC_HZ, -puzzle->current.tonalite_db, FS_HZ);
