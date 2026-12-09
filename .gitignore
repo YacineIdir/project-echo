@@ -1,2 +1,8 @@
 build/
 managed_components/
+
+# Identifiants Wi-Fi (voir main/secrets.example.h)
+main/secrets.h
+
+# Service de fréquence
+server/node_modules/
