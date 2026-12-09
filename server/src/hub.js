@@ -2,6 +2,10 @@
  * Le cœur du serveur : tient la connexion WebSocket de la radio, garde son dernier état, envoie
  * les commandes du maître du jeu et attend leur accusé de réception (ack), puis diffuse tout ça aux
  * tableaux de bord ouverts.
+ *
+ * Deux niveaux de tableau de bord :
+ *   - public (joueurs) : état SANS les réponses (champs target_*), en ligne / hors ligne ;
+ *   - maître du jeu : après {"type":"auth","token":ADMIN_TOKEN}, état complet, commandes et acks.
  */
 const { encodeCommand, parseDeviceMessage, validateCommand, MAX_COMMAND_ID } = require('./protocol');
 
@@ -10,6 +14,16 @@ const DEFAULTS = {
   deviceSilenceMs: 3000,   // la radio envoie son état toutes les 500 ms : 3 s sans rien = hors ligne
   maxInvalidMessages: 20,  // au-delà, la radio (ou un imposteur) est déconnectée
 };
+
+// Les réponses de l'énigme : jamais envoyées aux pages des joueurs.
+const SECRET_FIELDS = ['target_frequency_hz', 'target_tone_db', 'target_speed'];
+
+function withoutAnswers(radio) {
+  if (!radio) return radio;
+  const out = { ...radio };
+  for (const f of SECRET_FIELDS) delete out[f];
+  return out;
+}
 
 class CommandError extends Error {
   constructor(code, message) {
@@ -27,7 +41,7 @@ class Hub {
   #receivedAt = null;  // Date.now() de sa réception
   #pending = new Map(); // id -> { command, resolve, reject, timer }
   #nextId = 1;
-  #dashboards = new Set();
+  #dashboards = new Map(); // ws -> { gm: bool }
 
   constructor(opts = {}) {
     this.#opts = { ...DEFAULTS, ...opts };
@@ -85,7 +99,8 @@ class Hub {
     this.#radio = radio;
     this.#receivedAt = Date.now();
     if (radio.solved && !wasSolved) console.log('[radio] Enigme resolue !');
-    this.#broadcast({ type: 'state', radio });
+    this.#broadcast({ type: 'state', radio }, { gm: true });
+    this.#broadcast({ type: 'state', radio: withoutAnswers(radio) }, { gm: false });
   }
 
   #onAck(ack) {
@@ -95,7 +110,7 @@ class Hub {
     this.#pending.delete(ack.id);
     const result = { id: ack.id, name: p.command.name, ok: ack.ok };
     if (!ack.ok) result.error = ack.error;
-    this.#broadcast({ type: 'ack', ...result });
+    this.#broadcast({ type: 'ack', ...result }, { gm: true });
     p.resolve(result);
   }
 
@@ -113,12 +128,12 @@ class Hub {
     const id = this.#nextId;
     this.#nextId = this.#nextId >= MAX_COMMAND_ID ? 1 : this.#nextId + 1;
     console.log(`[commande] #${id} ${command.name}${command.value !== undefined ? ` ${command.value}` : ''}`);
-    this.#broadcast({ type: 'command', id, ...command });
+    this.#broadcast({ type: 'command', id, ...command }, { gm: true });
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        this.#broadcast({ type: 'ack', id, name: command.name, ok: false, error: 'no_response' });
+        this.#broadcast({ type: 'ack', id, name: command.name, ok: false, error: 'no_response' }, { gm: true });
         reject(new CommandError('timeout', 'Pas de réponse de la radio'));
       }, this.#opts.ackTimeoutMs);
       this.#pending.set(id, { command, resolve, reject, timer });
@@ -128,17 +143,42 @@ class Hub {
 
   // --- Tableaux de bord (lecture seule : les commandes passent par l'API REST) ---
 
-  attachDashboard(ws) {
-    this.#dashboards.add(ws);
-    ws.send(JSON.stringify({ type: 'snapshot', ...this.snapshot() }));
-    ws.on('message', () => ws.close(1008, 'lecture seule'));
+  // isAdminToken(token) -> bool : vérifie le jeton du maître du jeu (fourni par app.js).
+  attachDashboard(ws, isAdminToken) {
+    const info = { gm: false };
+    this.#dashboards.set(ws, info);
+    ws.send(JSON.stringify({ type: 'snapshot', ...this.snapshot({ gm: false }) }));
+
+    // Seul message accepté : une fois, {"type":"auth","token":"..."} pour passer en vue maître du jeu.
+    ws.on('message', (data, isBinary) => {
+      let msg = null;
+      try {
+        msg = isBinary ? null : JSON.parse(data.toString('utf8'));
+      } catch {
+        // illisible -> fermé ci-dessous
+      }
+      if (info.gm || msg?.type !== 'auth' || typeof msg.token !== 'string') {
+        ws.close(1008, 'lecture seule');
+        return;
+      }
+      if (!isAdminToken(msg.token)) {
+        ws.send(JSON.stringify({ type: 'auth', ok: false }));
+        ws.close(1008, 'jeton invalide');
+        return;
+      }
+      info.gm = true;
+      ws.send(JSON.stringify({ type: 'auth', ok: true }));
+      ws.send(JSON.stringify({ type: 'snapshot', ...this.snapshot({ gm: true }) }));
+    });
     ws.on('close', () => this.#dashboards.delete(ws));
     ws.on('error', () => ws.terminate());
   }
 
-  #broadcast(msg) {
+  // to.gm absent : tout le monde ; true : maître du jeu seulement ; false : joueurs seulement.
+  #broadcast(msg, to = {}) {
     const text = JSON.stringify(msg);
-    for (const dash of this.#dashboards) {
+    for (const [dash, info] of this.#dashboards) {
+      if (to.gm !== undefined && info.gm !== to.gm) continue;
       if (dash.readyState === dash.OPEN) dash.send(text);
     }
   }
@@ -147,20 +187,20 @@ class Hub {
     return { type: 'device', online: this.#device !== null };
   }
 
-  // Même forme que l'ancien GET /api/frequency, pour l'API REST.
-  snapshot() {
+  // Même forme que l'ancien GET /api/frequency. Les réponses seulement pour le maître du jeu.
+  snapshot({ gm = false } = {}) {
     return {
       online: this.#device !== null,
       last_seen_ms_ago: this.#receivedAt === null ? null : Date.now() - this.#receivedAt,
-      radio: this.#radio,
+      radio: gm ? this.#radio : withoutAnswers(this.#radio),
     };
   }
 
   close() {
     clearTimeout(this.#watchdog);
     this.#device?.terminate();
-    for (const dash of this.#dashboards) dash.terminate();
+    for (const dash of this.#dashboards.keys()) dash.terminate();
   }
 }
 
-module.exports = { Hub, CommandError };
+module.exports = { Hub, CommandError, SECRET_FIELDS };

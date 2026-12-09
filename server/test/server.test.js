@@ -18,7 +18,25 @@ function withServer(fn, hubOptions) {
   };
 }
 
-const getState = async (srv) => (await fetch(`${srv.base}/api/state`)).json();
+const getState = async (srv, token) =>
+  (await fetch(`${srv.base}/api/state`, token ? { headers: { Authorization: `Bearer ${token}` } } : {})).json();
+const ANSWERS = ['target_frequency_hz', 'target_tone_db', 'target_speed'];
+
+// Ouvre un tableau de bord ; avec un jeton, il s'authentifie comme maître du jeu.
+async function openDashboard(srv, token) {
+  const dash = new WebSocket(`${srv.wsBase}/ws`);
+  const closed = once(dash, 'close'); // écouté dès le début : la fermeture peut être très rapide
+  closed.catch(() => {});
+  const msgs = [];
+  dash.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+  await once(dash, 'open');
+  await waitFor(() => msgs.some((m) => m.type === 'snapshot'));
+  if (token) {
+    dash.send(JSON.stringify({ type: 'auth', token }));
+    await waitFor(() => msgs.some((m) => m.type === 'auth'));
+  }
+  return { dash, msgs, closed };
+}
 
 test('aucune donnée avant que la radio se connecte', withServer(async (srv) => {
   assert.deepStrictEqual(await getState(srv), { online: false, last_seen_ms_ago: null, radio: null });
@@ -31,14 +49,21 @@ test('page web et santé servies', withServer(async (srv) => {
   assert.deepStrictEqual(await (await fetch(`${srv.base}/api/health`)).json(), { ok: true });
 }));
 
-test("l'état envoyé par la radio est rendu par GET /api/state", withServer(async (srv) => {
+test("l'état envoyé par la radio est rendu par GET /api/state (réponses avec le jeton seulement)", withServer(async (srv) => {
   const dev = await connectDevice(srv);
   dev.send(JSON.stringify(sampleState));
   await waitFor(async () => (await getState(srv)).radio !== null);
-  const body = await getState(srv);
-  assert.strictEqual(body.online, true);
   const { type, ...expected } = sampleState;
-  assert.deepStrictEqual(body.radio, expected);
+
+  const gm = await getState(srv, config.adminToken);
+  assert.strictEqual(gm.online, true);
+  assert.deepStrictEqual(gm.radio, expected);
+
+  const pub = await getState(srv);
+  for (const f of ANSWERS) assert.ok(!(f in pub.radio), `${f} ne doit pas être public`);
+  assert.strictEqual(pub.radio.frequency_hz, sampleState.frequency_hz);
+  const wrong = await getState(srv, 'mauvais-jeton');
+  assert.ok(!ANSWERS.some((f) => f in wrong.radio));
   dev.close();
 }));
 
@@ -135,25 +160,45 @@ test('la radio qui se déconnecte en pleine commande donne 503', withServer(asyn
   assert.strictEqual(res.status, 503);
 }));
 
-test('le tableau de bord reçoit en direct : en ligne, état, commande, ack', withServer(async (srv) => {
-  const dash = new WebSocket(`${srv.wsBase}/ws`);
-  const msgs = [];
-  dash.on('message', (d) => msgs.push(JSON.parse(d.toString())));
-  await once(dash, 'open');
-  await waitFor(() => msgs.some((m) => m.type === 'snapshot'));
+test('le maître du jeu reçoit en direct : en ligne, état complet, commande, ack', withServer(async (srv) => {
+  const { dash, msgs } = await openDashboard(srv, config.adminToken);
+  assert.deepStrictEqual(msgs.find((m) => m.type === 'auth'), { type: 'auth', ok: true });
 
   const dev = await connectDevice(srv, {
     onCommand: (msg, ws) => ws.send(JSON.stringify({ type: 'ack', id: msg.id, ok: true })),
   });
   dev.send(JSON.stringify(sampleState));
   await postCommand(srv, { name: 'hint' });
-  await waitFor(() => msgs.some((m) => m.type === 'ack'));
+  await waitFor(() => msgs.some((m) => m.type === 'ack') && msgs.some((m) => m.type === 'state'));
 
   const types = msgs.map((m) => m.type);
   assert.deepStrictEqual(msgs.find((m) => m.type === 'device'), { type: 'device', online: true });
-  assert.ok(types.includes('state'));
+  assert.strictEqual(msgs.find((m) => m.type === 'state').radio.target_frequency_hz, sampleState.target_frequency_hz);
   assert.ok(types.indexOf('command') < types.indexOf('ack'));
   dash.close();
+}));
+
+test('une page de joueur ne reçoit ni les réponses, ni les commandes, ni les acks', withServer(async (srv) => {
+  const { dash, msgs } = await openDashboard(srv);
+  const dev = await connectDevice(srv, {
+    onCommand: (msg, ws) => ws.send(JSON.stringify({ type: 'ack', id: msg.id, ok: true })),
+  });
+  dev.send(JSON.stringify(sampleState));
+  await postCommand(srv, { name: 'hint' });
+  await waitFor(() => msgs.some((m) => m.type === 'state'));
+  await new Promise((r) => setTimeout(r, 50));
+
+  const state = msgs.find((m) => m.type === 'state');
+  for (const f of ANSWERS) assert.ok(!(f in state.radio), `${f} ne doit pas être envoyé aux joueurs`);
+  assert.ok(!msgs.some((m) => m.type === 'command' || m.type === 'ack'));
+  dash.close();
+}));
+
+test('un mauvais jeton sur le flux du tableau de bord ferme la connexion', withServer(async (srv) => {
+  const { msgs, closed } = await openDashboard(srv, 'pas-le-bon-jeton');
+  assert.deepStrictEqual(msgs.find((m) => m.type === 'auth'), { type: 'auth', ok: false });
+  const [code] = await closed;
+  assert.strictEqual(code, 1008);
 }));
 
 test("un tableau de bord d'un autre site est refusé", withServer(async (srv) => {
@@ -184,6 +229,9 @@ test('simulate-device.js parle le même protocole (bout en bout)', withServer(as
 
     assert.strictEqual((await (await postCommand(srv, { name: 'new_game' })).json()).ok, true);
     await waitFor(async () => (await getState(srv)).radio.solved === false);
+    // L'état public de la vraie partie ne contient pas les réponses non plus.
+    const pub = await getState(srv);
+    assert.ok(!ANSWERS.some((f) => f in pub.radio));
   } finally {
     sim.kill();
   }

@@ -181,7 +181,7 @@ le serveur répond « pas de réponse » au maître du jeu ; un ack qui arrive p
 
 | Méthode | Route          | Rôle |
 |---------|----------------|------|
-| GET     | `/api/state`   | dernier état reçu + `online` + `last_seen_ms_ago` |
+| GET     | `/api/state`   | dernier état reçu + `online` + `last_seen_ms_ago` (les réponses `target_*` seulement avec `Authorization: Bearer <ADMIN_TOKEN>`) |
 | GET     | `/api/health`  | `{ "ok": true }` si le serveur tourne |
 | POST    | `/api/command` | `{ "name": "hint" }` ou `{ "name": "set_volume", "value": 20 }`, avec `Authorization: Bearer <ADMIN_TOKEN>` |
 
@@ -197,7 +197,9 @@ Réponses de `POST /api/command` :
 | 504 | `{ "error": "...", "code": "timeout" }` | pas de réponse de la radio en 3 s |
 
 Le tableau de bord reçoit tout en direct par `ws://<ordinateur>:3000/ws` (lecture seule) : messages
-`snapshot`, `device` (`online`), `state`, `command` et `ack`. Dans la vue `?gm=1`, un bouton par
+`snapshot`, `device` (`online`) et `state`. Une page de joueur ne reçoit **jamais les réponses**
+(`target_*`). La vue maître du jeu envoie d'abord `{"type":"auth","token":"<ADMIN_TOKEN>"}` : elle
+reçoit alors l'état complet, plus les messages `command` et `ack`. Un mauvais jeton ferme la connexion. Dans la vue `?gm=1`, un bouton par
 commande, l'ack reçu (ou « pas de réponse » après 3 s), un journal des commandes et l'état en ligne /
 hors ligne de la radio.
 

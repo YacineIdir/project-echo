@@ -2,10 +2,11 @@
  * Serveur HTTP : Express pour la page web et l'API REST, et deux points d'entrée WebSocket sur le
  * même port :
  *   /device  la radio (jeton DEVICE_TOKEN)   -> envoie son état, reçoit les commandes, répond par un ack
- *   /ws      les tableaux de bord (lecture seule) -> reçoivent l'état, les commandes et les acks en direct
+ *   /ws      les tableaux de bord (lecture seule) -> reçoivent l'état en direct ; après
+ *            {"type":"auth","token":ADMIN_TOKEN}, aussi les réponses, les commandes et les acks
  *
  * API REST :
- *   GET  /api/state     dernier état + "online"
+ *   GET  /api/state     dernier état + "online" (les réponses seulement avec le jeton ADMIN_TOKEN)
  *   GET  /api/health    { ok: true }
  *   POST /api/command   { name, value? } avec "Authorization: Bearer ADMIN_TOKEN" -> ack de la radio
  */
@@ -52,7 +53,10 @@ function createServer(config, hubOptions = {}) {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1kb' }));
 
-  app.get('/api/state', (req, res) => res.json(hub.snapshot()));
+  app.get('/api/state', (req, res) => {
+    const token = bearerToken(req);
+    res.json(hub.snapshot({ gm: token !== '' && sameToken(token, config.adminToken) }));
+  });
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
   app.post('/api/command', async (req, res) => {
@@ -114,7 +118,13 @@ function createServer(config, hubOptions = {}) {
         }
         if (host !== req.headers.host) return refuse(socket, '403 Forbidden');
       }
-      return dashboardWss.handleUpgrade(req, socket, head, (ws) => hub.attachDashboard(ws));
+      return dashboardWss.handleUpgrade(req, socket, head, (ws) =>
+        hub.attachDashboard(ws, (token) => {
+          if (sameToken(token, config.adminToken)) return true;
+          authFailures(ip);
+          return false;
+        }),
+      );
     }
     return refuse(socket, '404 Not Found');
   });

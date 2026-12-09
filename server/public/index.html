@@ -50,7 +50,7 @@
       box-shadow: 0 0 10px var(--amber); transform: translateX(-50%); transition: left .4s ease; }
     .target { position: absolute; top: 4px; width: 0; height: 0; transform: translateX(-50%);
       border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid var(--green); display: none; }
-    .gm .target { display: block; }
+    .has-answers .target { display: block; }
     .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
     .locks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
     .lock { border: 1px solid var(--edge); border-radius: 8px; padding: 12px; text-align: center; }
@@ -61,7 +61,7 @@
     .lock.locked { border-color: var(--green); }
     .lock.locked .state { color: var(--green); }
     .answer { display: none; font-size: 12px; color: var(--green); margin-top: 4px; }
-    .gm .answer { display: block; }
+    .has-answers .answer { display: block; }
     .solved {
       display: none; margin-top: 18px; padding: 14px; text-align: center; border-radius: 8px;
       background: rgba(143,209,106,.12); border: 1px solid var(--green); color: var(--green);
@@ -205,12 +205,16 @@
       $('fmin').textContent = r.frequency_min_hz;
       $('fmax').textContent = r.frequency_max_hz;
       $('needle').style.left = pct(r.frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
-      $('target-mark').style.left = pct(r.target_frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
-      setLock('frequency', r.frequency_hz.toFixed(1) + ' Hz', r.target_frequency_hz.toFixed(1) + ' Hz',
+      // Les réponses (target_*) ne sont envoyées qu'au maître du jeu authentifié.
+      const hasAnswers = typeof r.target_frequency_hz === 'number';
+      radioEl.classList.toggle('has-answers', hasAnswers);
+      const ans = (v, fmt) => (hasAnswers ? fmt(v) : '—');
+      if (hasAnswers) $('target-mark').style.left = pct(r.target_frequency_hz, r.frequency_min_hz, r.frequency_max_hz) + '%';
+      setLock('frequency', r.frequency_hz.toFixed(1) + ' Hz', ans(r.target_frequency_hz, (v) => v.toFixed(1) + ' Hz'),
               r.locked.frequency, r.on_target.frequency);
-      setLock('tone', (r.tone_db > 0 ? '+' : '') + r.tone_db.toFixed(1) + ' dB', r.target_tone_db.toFixed(1) + ' dB',
+      setLock('tone', (r.tone_db > 0 ? '+' : '') + r.tone_db.toFixed(1) + ' dB', ans(r.target_tone_db, (v) => v.toFixed(1) + ' dB'),
               r.locked.tone, r.on_target.tone);
-      setLock('speed', r.speed.toFixed(2) + '×', r.target_speed.toFixed(2) + '×',
+      setLock('speed', r.speed.toFixed(2) + '×', ans(r.target_speed, (v) => v.toFixed(2) + '×'),
               r.locked.speed, r.on_target.speed);
       radioEl.classList.toggle('is-solved', r.solved);
       radioEl.classList.toggle('is-paused', r.paused);
@@ -221,12 +225,27 @@
     }
 
     // --- Flux en direct (WebSocket /ws), reconnexion automatique ---
+    let sock = null;
+    // Vue maître du jeu : on s'authentifie sur le flux pour recevoir les réponses et les acks.
+    function authenticate() {
+      const token = getToken();
+      if (gm && token && sock && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'auth', token }));
+      }
+    }
     function connect() {
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-      ws.onopen = () => { serviceUp = true; renderStatus(); };
+      sock = ws;
+      ws.onopen = () => { serviceUp = true; renderStatus(); authenticate(); };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
-        if (m.type === 'snapshot') {
+        if (m.type === 'auth') {
+          if (!m.ok) {
+            localStorage.removeItem(TOKEN_KEY);
+            showToken();
+            setAck('err', '✖ Jeton du maître du jeu invalide');
+          }
+        } else if (m.type === 'snapshot') {
           online = m.online;
           radio = m.radio;
           if (m.last_seen_ms_ago !== null) lastStateAt = Date.now() - m.last_seen_ms_ago;
@@ -258,7 +277,11 @@
     function showToken() { $('token-state').textContent = getToken() ? 'enregistré dans ce navigateur' : 'non saisi'; }
     function askToken() {
       const t = prompt('Jeton du maître du jeu (ADMIN_TOKEN dans server/.env) :', '');
-      if (t !== null) localStorage.setItem(TOKEN_KEY, t.trim());
+      if (t !== null) {
+        localStorage.setItem(TOKEN_KEY, t.trim());
+        // Nouveau jeton : on repart d'une connexion neuve pour s'authentifier avec.
+        if (sock) sock.close();
+      }
       showToken();
       return getToken();
     }
